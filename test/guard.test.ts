@@ -30,7 +30,7 @@ const fakeCodec = (options: {
   compress?: "ok" | "fails" | "larger";
   onVerify?: (bytes: number) => void;
 }): Codec => ({
-  name: "sharp",
+  name: "photon",
   verify: async (bytes) => {
     options.onVerify?.(bytes.byteLength);
     return options.verify === "corrupt"
@@ -102,7 +102,7 @@ describe("guardToolResult", () => {
   /*
    * Acceptance: "超 300KB 的外来图入库后为 WebP 且最长边 ≤ 2000".
    *
-   * The edge cap itself is sharp's job; what this asserts is that the guard
+   * The edge cap itself is the codec's job; what this asserts is that the guard
    * hands the oversized image to the re-encoder and uses its output.
    */
   it("re-encodes an image over the size cap", async () => {
@@ -215,11 +215,11 @@ describe("data URL extraction inside tool results", () => {
 
 describe("no image library", () => {
   /*
-   * Acceptance: "无 sharp 时扩展仍加载，重复轮次仍能裁剪旧图".
+   * Acceptance: "无图像库时扩展仍加载，重复轮次仍能裁剪旧图".
    *
    * The budget half never touches pixels, so it has to survive a codec that
-   * answers nothing. This is the state every Pi install without a compiled
-   * sharp starts in — it must not be a dead extension.
+   * answers nothing. This is the state a Pi install starts in when the image
+   * library fails to load — it must not be a dead extension.
    */
   it("still reports no change when the codec can do nothing", async () => {
     const none: Codec = {

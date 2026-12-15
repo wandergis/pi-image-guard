@@ -9,7 +9,7 @@ import {
 import { DEFAULT_CONFIG, type ImageGuardConfig } from "../src/config.js";
 
 const config = (): ImageGuardConfig => structuredClone(DEFAULT_CONFIG);
-const stats = () => ({ ...emptyStats(), codec: "sharp" as const });
+const stats = () => ({ ...emptyStats(), codec: "photon" as const });
 
 describe("parseSize", () => {
   it("reads the units people actually type", () => {
@@ -103,14 +103,14 @@ describe("runImageGuardCommand", () => {
 });
 
 describe("statusText", () => {
-  it("shows the codec so a missing sharp is visible", () => {
+  it("shows the codec so a missing image library is visible", () => {
     expect(statusText(DEFAULT_CONFIG, { ...emptyStats(), codec: "none" })).toContain("none");
   });
 
   it("reports an active session's counters", () => {
     const text = statusText(DEFAULT_CONFIG, {
       ...emptyStats(),
-      codec: "sharp",
+      codec: "photon",
       compressed: 3,
       replaced: 1,
       trims: 2,

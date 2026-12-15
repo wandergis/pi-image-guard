@@ -19,7 +19,7 @@ export interface GuardStats {
   trims: number;
   trimDroppedImages: number;
   lastTrimAt?: number;
-  codec: "sharp" | "photon" | "none" | "probing";
+  codec: "photon" | "none" | "probing";
 }
 
 export const emptyStats = (): GuardStats => ({
@@ -45,7 +45,7 @@ const USAGE = `usage: /imageguard <command>
   on | off            master switch
   compress on | off   re-encode images over the size cap
   width <px>          longest edge after re-encoding (default 2000)
-  quality <1-100>     re-encode quality (default 90)
+  quality <1-100>     jpeg quality (default 90; webp re-encodes losslessly)
   format <fmt>        webp | jpeg | png (default webp)
   bytes <size>        size cap per image, e.g. 300kb or 1mb (default 300kb)
   count <n>           image count that triggers a trim (default 24)
@@ -170,12 +170,20 @@ export function runImageGuardCommand(
   }
 }
 
+/**
+ * Says what the format actually does, because `q90` next to `webp` would be a
+ * lie: Photon's WebP encoder is lossless and never reads the quality setting.
+ */
+function formatLabel(compress: ImageGuardConfig["compress"]): string {
+  return compress.format === "jpeg" ? `jpeg q${compress.quality}` : compress.format;
+}
+
 export function statusText(config: ImageGuardConfig, stats: GuardStats): string {
   const lines = [
     `image-guard ${config.enabled ? "on" : "off"}  ·  image library: ${stats.codec}`,
     "",
     `compress   ${config.compress.enabled ? "on" : "off"}  ·  over ${humanBytes(config.compress.maxBytes)} → ` +
-      `${config.compress.maxEdge}px ${config.compress.format} q${config.compress.quality}`,
+      `${config.compress.maxEdge}px ${formatLabel(config.compress)}`,
     `budget     ${config.budget.enabled ? "on" : "off"}  ·  trim past ` +
       `${humanBytes(config.budget.highBytes)} or ${config.budget.highCount} images`,
     `data urls  ${config.dataUrl.enabled ? "on" : "off"}  ·  over ${config.dataUrl.minChars} chars, ` +

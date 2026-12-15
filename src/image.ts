@@ -1,4 +1,5 @@
 import type { CompressSettings } from "./config.js";
+import { readDimensions } from "./dimensions.js";
 
 /**
  * One image's bytes, as a block the extension hands back to Pi.
@@ -38,16 +39,27 @@ export interface CompressResult {
 /**
  * The image library, resolved once.
  *
- * Everything here is a dynamic import behind a lazy promise: `sharp` is a
- * native module, and a Pi install that never compiled it should still get the
- * extension's budget trimming. Resolving at module load would turn a missing
- * optional dependency into a failed extension.
+ * Photon is the engine Pi itself uses for `images.autoResize`, so an image
+ * this extension re-encodes looks the way Pi's own pipeline would have left
+ * it. It is a dependency rather than a peer: `await import()` succeeding is
+ * not something a package can rely on for a module it does not declare.
  */
 export type Codec = {
-  name: "sharp" | "photon" | "none";
+  name: "photon" | "none";
   verify: (bytes: Buffer) => Promise<VerifyResult>;
   compress: (bytes: Buffer, settings: CompressSettings) => Promise<CompressResult>;
 };
+
+/**
+ * Images with more pixels than this are never decoded.
+ *
+ * Photon decodes into a WASM heap at 4 bytes per pixel, so 40 MP is already
+ * 160 MB — an order of magnitude more than any provider will accept, and a
+ * cost paid on every tool result if a tool hands back a giant render. The cap
+ * has to sit above real screenshots (a 5K display is 15 MP) and below the
+ * point where decoding is itself the problem.
+ */
+const MAX_PIXELS = 40_000_000;
 
 const noCodec = (reason: string): Codec => ({
   name: "none",
@@ -57,51 +69,47 @@ const noCodec = (reason: string): Codec => ({
 
 let codecPromise: Promise<Codec> | undefined;
 
-/**
- * Probe order: `sharp` first because it is the only one that re-encodes
- * reliably; `photon` second because it can still decode, which is all
- * validation needs.
- */
+type PhotonImageInstance = {
+  get_width: () => number;
+  get_height: () => number;
+  /** Encodes as PNG. */
+  get_bytes: () => Uint8Array;
+  /** Encodes as JPEG at `quality`. */
+  get_bytes_jpeg: (quality: number) => Uint8Array;
+  /** Encodes as WebP. Lossless: there is no quality argument. */
+  get_bytes_webp: () => Uint8Array;
+  free: () => void;
+};
+
+type PhotonModule = {
+  /** A class with a static decoder beside it, not a namespace of factories. */
+  PhotonImage: (new (
+    pixels: Uint8Array,
+    width: number,
+    height: number,
+  ) => PhotonImageInstance) & {
+    new_from_byteslice: (bytes: Uint8Array) => PhotonImageInstance;
+  };
+  resize: (img: PhotonImageInstance, width: number, height: number, filter: number) => PhotonImageInstance;
+  SamplingFilter: { Lanczos3: number };
+};
+
 async function resolveCodec(): Promise<Codec> {
   try {
-    const mod = (await import("sharp")) as unknown as { default: SharpFactory };
-    const sharp = mod.default;
-    // A bare import can resolve while the native binary is missing, so the
-    // module is only trusted after it answers one real question.
-    await sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } })
-      .png()
-      .toBuffer();
-    return {
-      name: "sharp",
-      verify: (bytes) => verifyWithSharp(sharp, bytes),
-      compress: (bytes, settings) => compressWithSharp(sharp, bytes, settings),
-    };
-  } catch {
-    // fall through
-  }
-
-  try {
-    const mod = (await import("@silvia-odwyer/photon-node")) as unknown as {
-      PhotonImage: PhotonImageClass;
-    };
-    const { PhotonImage } = mod;
-    new PhotonImage(new Uint8Array(1)).free();
+    const mod = (await import("@silvia-odwyer/photon-node")) as unknown as PhotonModule;
+    // The import can resolve while the WASM binary is missing or unloadable, so
+    // the module only counts as present after it answers one real question.
+    // Note this is the constructor, not `PhotonImage.new()` — the CJS build
+    // exports a class whose only static decoder is `new_from_byteslice`.
+    new mod.PhotonImage(new Uint8Array(4), 1, 1).free();
     return {
       name: "photon",
-      verify: (bytes) => verifyWithPhoton(PhotonImage, bytes),
-      // Photon can decode but its re-encode path needs a pixel pipeline of its
-      // own; faking one here would be a second implementation to keep correct.
-      // Validation still runs, which is the half that keeps a session alive.
-      compress: async () => ({
-        ok: false,
-        reason: "photon cannot re-encode; install sharp to compress",
-      }),
+      verify: (bytes) => verifyWithPhoton(mod, bytes),
+      compress: (bytes, settings) => compressWithPhoton(mod, bytes, settings),
     };
   } catch {
-    // fall through
+    return noCodec("image library failed to load (@silvia-odwyer/photon-node)");
   }
-
-  return noCodec("no image library available (install sharp)");
 }
 
 export function codec(): Promise<Codec> {
@@ -114,71 +122,59 @@ export function resetCodec(): void {
   codecPromise = undefined;
 }
 
-type SharpFactory = (input?: unknown, options?: unknown) => SharpInstance;
-interface SharpInstance {
-  metadata: () => Promise<{ width?: number; height?: number; format?: string }>;
-  raw: () => SharpInstance;
-  resize: (options: unknown) => SharpInstance;
-  webp: (options?: unknown) => SharpInstance;
-  jpeg: (options?: unknown) => SharpInstance;
-  png: (options?: unknown) => SharpInstance;
-  toBuffer: (options?: { resolveWithObject?: boolean }) => Promise<Buffer>;
-  toFormat: (format: string) => SharpInstance;
+/**
+ * Photon reports a corrupt file as a WASM trap whose message is the literal
+ * string `unreachable`. That is a stack trace fragment, not an explanation,
+ * and it is the single most common failure this extension sees, so it gets
+ * translated before it reaches the placeholder text and the status line.
+ */
+function describeDecodeError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (/^unreachable$/i.test(raw.trim())) return "truncated or corrupt image data";
+  if (/memory access out of bounds/i.test(raw)) return "truncated or corrupt image data";
+  return raw.slice(0, 160) || "could not decode image";
 }
-interface PhotonImageClass {
-  new (bytes: Uint8Array): { get_width: () => number; get_height: () => number; free: () => void };
-  new_from_byteslice: (bytes: Uint8Array) => {
-    get_width: () => number;
-    get_height: () => number;
-    free: () => void;
-  };
+
+/** Reads the header first so an oversized image is refused before it is decoded. */
+function checkPixelBudget(bytes: Uint8Array): string | undefined {
+  const dims = readDimensions(bytes);
+  if (!dims) return undefined;
+  const pixels = dims.width * dims.height;
+  if (pixels <= MAX_PIXELS) return undefined;
+  return (
+    `${dims.width}×${dims.height} is ${Math.round(pixels / 1_000_000)} MP, ` +
+    `over the ${MAX_PIXELS / 1_000_000} MP decode limit`
+  );
 }
 
 /**
  * Full decode, not a header read.
  *
  * The failure this exists for is a JPEG whose SOI marker and dimensions are
- * intact but whose scan data is truncated or corrupted. `metadata()` happily
+ * intact but whose scan data is truncated or corrupted. Header parsing happily
  * reports 4000×3000 for such a file; the provider then answers 502 and, worse,
  * every later turn resends it. Decoding every pixel is the only check that
  * agrees with what the provider will do.
  */
-async function verifyWithSharp(sharp: SharpFactory, bytes: Buffer): Promise<VerifyResult> {
-  try {
-    const meta = await sharp(bytes).metadata();
-    await sharp(bytes).raw().toBuffer();
-    return {
-      ok: true,
-      info: {
-        width: meta.width ?? 0,
-        height: meta.height ?? 0,
-        bytes: bytes.byteLength,
-        mimeType: mimeForFormat(meta.format),
-      },
-    };
-  } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
-  }
-}
+async function verifyWithPhoton(mod: PhotonModule, bytes: Buffer): Promise<VerifyResult> {
+  const overBudget = checkPixelBudget(bytes);
+  if (overBudget) return { ok: false, reason: overBudget };
 
-async function verifyWithPhoton(
-  PhotonImage: PhotonImageClass,
-  bytes: Buffer,
-): Promise<VerifyResult> {
-  let image: { get_width: () => number; get_height: () => number; free: () => void } | undefined;
+  let image: PhotonImageInstance | undefined;
   try {
-    image = PhotonImage.new_from_byteslice(new Uint8Array(bytes));
+    image = mod.PhotonImage.new_from_byteslice(new Uint8Array(bytes));
+    const dims = readDimensions(bytes);
     return {
       ok: true,
       info: {
         width: image.get_width(),
         height: image.get_height(),
         bytes: bytes.byteLength,
-        mimeType: "application/octet-stream",
+        mimeType: dims ? mimeForFormat(dims.format) : "application/octet-stream",
       },
     };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return { ok: false, reason: describeDecodeError(error) };
   } finally {
     image?.free();
   }
@@ -187,51 +183,82 @@ async function verifyWithPhoton(
 /**
  * Re-encodes to the configured cap.
  *
- * `withoutEnlargement` matters: a 400×300 screenshot is already small, and
- * upscaling it to a 2000-pixel edge would produce a bigger file than the one
- * being replaced — the opposite of the point.
+ * Two things here are not obvious:
+ *
+ * - `scale` is capped at 1, so a 400×300 screenshot is never upscaled to a
+ *   2000-pixel edge. That would produce a bigger file than the one being
+ *   replaced — the opposite of the point.
+ * - Matched against the original, a re-encode that came out larger is thrown
+ *   away. WebP from Photon is lossless, so photographic content can genuinely
+ *   grow; keeping the smaller file is the only defensible answer when there is
+ *   no quality dial to turn down.
  */
-async function compressWithSharp(
-  sharp: SharpFactory,
+async function compressWithPhoton(
+  mod: PhotonModule,
   bytes: Buffer,
   settings: CompressSettings,
 ): Promise<CompressResult> {
+  const overBudget = checkPixelBudget(bytes);
+  if (overBudget) return { ok: false, reason: overBudget };
+
+  let decoded: PhotonImageInstance | undefined;
+  let resized: PhotonImageInstance | undefined;
   try {
-    const verified = await verifyWithSharp(sharp, bytes);
-    if (!verified.ok || !verified.info) {
-      return { ok: false, reason: verified.reason ?? "undecodable" };
-    }
-    let pipeline = sharp(bytes).resize({
-      width: settings.maxEdge,
-      height: settings.maxEdge,
-      fit: "inside",
-      withoutEnlargement: true,
-    });
-    pipeline =
-      settings.format === "webp"
-        ? pipeline.webp({ quality: settings.quality })
-        : settings.format === "jpeg"
-          ? pipeline.jpeg({ quality: settings.quality })
-          : pipeline.png();
-    const out = await pipeline.toBuffer();
-    // A re-encode that came out larger is a loss on both axes. Keep the
-    // original and say so, rather than trading quality for tokens.
-    if (out.byteLength >= bytes.byteLength) {
+    decoded = mod.PhotonImage.new_from_byteslice(new Uint8Array(bytes));
+    const width = decoded.get_width();
+    const height = decoded.get_height();
+    const scale = Math.min(1, settings.maxEdge / Math.max(width, height));
+
+    const target =
+      scale < 1
+        ? (resized = mod.resize(
+            decoded,
+            Math.max(1, Math.round(width * scale)),
+            Math.max(1, Math.round(height * scale)),
+            mod.SamplingFilter.Lanczos3,
+          ))
+        : decoded;
+
+    const encoded = encode(mod, target, settings);
+    if (encoded.byteLength >= bytes.byteLength) {
       return {
         ok: false,
         reason: "re-encode was not smaller",
         before: bytes.byteLength,
-        after: out.byteLength,
+        after: encoded.byteLength,
       };
     }
     return {
       ok: true,
-      image: { data: out.toString("base64"), mimeType: mimeForSettings(settings.format) },
+      image: {
+        data: Buffer.from(encoded).toString("base64"),
+        mimeType: mimeForSettings(settings.format),
+      },
       before: bytes.byteLength,
-      after: out.byteLength,
+      after: encoded.byteLength,
     };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return { ok: false, reason: describeDecodeError(error) };
+  } finally {
+    resized?.free();
+    decoded?.free();
+  }
+}
+
+function encode(
+  mod: PhotonModule,
+  image: PhotonImageInstance,
+  settings: CompressSettings,
+): Uint8Array {
+  switch (settings.format) {
+    case "jpeg":
+      return image.get_bytes_jpeg(settings.quality);
+    case "png":
+      return image.get_bytes();
+    default:
+      // Photon's WebP encoder is lossless and takes no quality argument, so
+      // `quality` is only meaningful for `format jpeg`.
+      return image.get_bytes_webp();
   }
 }
 

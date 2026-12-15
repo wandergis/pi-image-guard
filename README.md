@@ -32,10 +32,28 @@ pi install /absolute/path/to/pi-image-guard
 
 ## Dependencies
 
-`sharp` is optional. With it you get validation **and** compression. Without it,
-`pi-image-guard` still trims history — the budget half does not touch pixels — but
-oversized images stay oversized. If `sharp` is missing, `/imageguard status` says
-so on the first line.
+One: [`@silvia-odwyer/photon-node`](https://www.npmjs.com/package/@silvia-odwyer/photon-node),
+the same Rust/WASM image engine Pi uses for `images.autoResize`. It is a regular
+dependency, so `pi install` brings it along — about 2 MB, no native build, no
+per-platform binary, works anywhere Node runs.
+
+`/imageguard status` prints the resolved library on its first line. If it says
+`none`, the WASM failed to load and only the budget half is active: history still
+gets trimmed, oversized images stay oversized.
+
+## Formats, and why the default is WebP
+
+`format` accepts `webp` (default), `jpeg` and `png`.
+
+Photon's WebP encoder is **lossless and takes no quality argument**, so `quality`
+only affects `format jpeg`. That trade is deliberate for the default: oversized
+tool output is usually a screenshot or a UI capture, where lossless WebP typically
+lands at half the PNG and JPEG would blur the text. For photographic content,
+`format jpeg` with `quality 80` wins by a wide margin.
+
+A re-encode that comes out bigger than the file it replaces is discarded and the
+original is kept — with no quality dial to turn down on WebP, keeping the smaller
+file is the only honest answer.
 
 ## Commands
 
@@ -44,7 +62,7 @@ so on the first line.
 /imageguard on | off            master switch
 /imageguard compress on | off   re-encode images over the size cap
 /imageguard width <px>          longest edge after re-encoding (default 2000)
-/imageguard quality <1-100>     re-encode quality (default 90)
+/imageguard quality <1-100>     jpeg quality (default 90; webp is lossless)
 /imageguard format <fmt>        webp | jpeg | png (default webp)
 /imageguard bytes <size>        size cap per image, e.g. 300kb or 1mb
 /imageguard count <n>           image count that triggers a trim (default 24)
@@ -103,9 +121,13 @@ transcript changes nothing.
 ## Why it decodes every image
 
 Size is not a proxy for validity. A 4 KB truncated JPEG has nothing wrong with its
-header and everything wrong with its pixels. `sharp(...).metadata()` reports
-dimensions for it happily; the provider then rejects the request. Decoding every
-pixel is the only check that agrees with what the provider will do.
+header and everything wrong with its pixels. Header parsing reports dimensions for
+it happily; the provider then rejects the request. Decoding every pixel is the only
+check that agrees with what the provider will do.
+
+The one exception is a decode budget: images over 40 megapixels are refused before
+the decoder allocates anything, because WASM needs 4 bytes of heap per pixel and a
+12000×12000 render would cost 576 MB to learn something no provider would accept.
 
 Images that fail are replaced with a line of text saying what was there and why it
 is gone, so the model can decide whether to ask for it again.
@@ -114,6 +136,10 @@ is gone, so the model can decide whether to ask for it again.
 
 - **Touch `read` results.** Pi's own `images.autoResize` already owns those; a
   second pass would re-encode the same pixels twice.
+- **Duplicate Pi's per-model image limits.** Pi resizes an image when it would
+  exceed a model's input limit — megabytes, and only for an image Pi would
+  otherwise have to refuse. The 300 KB default here is about tokens paid on every
+  turn, which is a much tighter budget than "will the request be accepted".
 - **Compress what the user pasted.** `autoResize` caps those already. Corrupt
   pastes are still removed — they poison every later request.
 - **Edit images.** No cropping, no annotation, no format conversion for its own
