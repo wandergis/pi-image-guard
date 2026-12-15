@@ -1,0 +1,54 @@
+{
+  "name": "pi-image-guard",
+  "version": "0.1.0",
+  "description": "Stops images from blowing up the context window: re-encodes oversized tool output, validates what cannot be decoded, and trims history against a byte budget.",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "images",
+    "context",
+    "tokens"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wandergis/pi-image-guard"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/image-guard/index.ts"
+    ]
+  },
+  "files": [
+    "extensions",
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "sharp": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "sharp": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "sharp": "^0.34.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}
