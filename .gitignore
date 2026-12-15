@@ -5,3 +5,4 @@ coverage/
 
 # Local handoff notes, not part of the package
 HANDOFF.md
+.alma-snapshots
