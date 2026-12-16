@@ -1,0 +1,47 @@
+name: publish
+
+# Publishing runs through npm trusted publishing (OIDC), so no npm token and no
+# 2FA prompt is involved: the runner proves its identity to the registry and
+# gets a short-lived credential per run.
+#
+# Requires a one-time setup on npmjs.com: package settings → Trusted Publisher →
+# GitHub Actions, with workflow filename `publish.yml` and "publish directly"
+# allowed. Without that, this workflow fails at the npm publish step.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  id-token: write # the OIDC token npm exchanges for publish credentials
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Check the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="v$(node -p 'require("./package.json").version')"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match package.json ($pkg)" >&2
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      # Trusted publishing needs npm >= 11.5.1; the ubuntu image ships an older one.
+      - run: npm install -g npm@latest
+
+      - run: npm publish --access public
