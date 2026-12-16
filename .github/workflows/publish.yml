@@ -21,12 +21,19 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      # No `registry-url` here on purpose. It makes setup-node write an .npmrc
+      # whose _authToken is ${{ github.token }}, and npm treats the presence of
+      # any token as "use this credential" — the OIDC exchange never happens and
+      # the registry rejects a GitHub token as an npm one.
+      - uses: actions/setup-node@v6
         with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Show toolchain
+        run: node --version && npm --version
 
       - name: Check the tag matches package.json
         if: startsWith(github.ref, 'refs/tags/v')
@@ -41,7 +48,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      # Trusted publishing needs npm >= 11.5.1; the ubuntu image ships an older one.
+      # Trusted publishing needs npm >= 11.5.1; the runner image ships an older one.
       - run: npm install -g npm@latest
 
-      - run: npm publish --access public
+      - name: Publish
+        run: |
+          # A token in the environment wins over OIDC, so make sure there is none.
+          unset NODE_AUTH_TOKEN
+          npm publish --access public

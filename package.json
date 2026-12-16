@@ -14,7 +14,7 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/wandergis/pi-image-guard"
+    "url": "git+https://github.com/wandergis/pi-image-guard.git"
   },
   "pi": {
     "extensions": [
