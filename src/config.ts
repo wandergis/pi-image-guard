@@ -10,11 +10,17 @@ import { dirname, join, resolve } from "node:path";
  * keeps one set of image rules, whichever project it is pointed at, and it
  * survives the project directory being deleted.
  *
- * `PI_AGENT_DIR` overrides it for tests and for hosts that keep a private
- * profile (WanderPilot does).
+ * `PI_CODING_AGENT_DIR` is how Pi itself moves that directory (`--agent-dir`
+ * sets it at startup), so it has to win here too — otherwise an extension
+ * loaded from a moved profile would read its settings from a directory the
+ * host never looks at. The name is Pi's own: `ENV_AGENT_DIR` in its config
+ * module, templated from the app name.
  */
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {
-  const agentDir = env.PI_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+  const agentDir =
+    env.PI_CODING_AGENT_DIR?.trim() ||
+    env.PI_AGENT_DIR?.trim() ||
+    join(homedir(), ".pi", "agent");
   return join(resolve(agentDir), "image-guard.json");
 }
 

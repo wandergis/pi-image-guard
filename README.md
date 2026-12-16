@@ -76,7 +76,7 @@ predates it without being asked.
 
 ## Configuration
 
-Settings live in `~/.pi/agent/image-guard.json` (`$PI_AGENT_DIR` overrides the
+Settings live in `~/.pi/agent/image-guard.json` (`$PI_CODING_AGENT_DIR` overrides the
 directory). Everything is optional — a missing or corrupt file falls back to the
 defaults rather than breaking the session.
 

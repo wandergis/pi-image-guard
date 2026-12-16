@@ -59,10 +59,21 @@ describe("normalizeConfig", () => {
 });
 
 describe("config file", () => {
-  it("derives the path from PI_AGENT_DIR when set", () => {
+  it("still honours the private override when Pi's variable is absent", () => {
     expect(configPath({ PI_AGENT_DIR: "/tmp/agent" } as NodeJS.ProcessEnv)).toBe(
       "/tmp/agent/image-guard.json",
     );
+  });
+
+  /*
+   * Pi's own variable is the one the host actually sets (`--agent-dir` writes
+   * it at startup). Reading only our private one meant a moved profile loaded
+   * the extension but left its settings in ~/.pi/agent, where nothing looks.
+   */
+  it("prefers Pi's own agent-dir variable", () => {
+    expect(
+      configPath({ PI_CODING_AGENT_DIR: "/tmp/pi", PI_AGENT_DIR: "/tmp/mine" } as NodeJS.ProcessEnv),
+    ).toBe("/tmp/pi/image-guard.json");
   });
 
   it("falls back to ~/.pi/agent", () => {
