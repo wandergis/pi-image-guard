@@ -4,8 +4,8 @@ English · [中文](README.zh-CN.md)
 
 A [Pi](https://pi.dev) extension that keeps images from eating the context window.
 
-Images break a long session in four separate ways, and each one needs a different
-repair:
+Images cause four different problems in a long session, and each needs a different
+fix:
 
 | Failure | What happens | What this does |
 |---|---|---|
@@ -54,8 +54,8 @@ lands at half the PNG and JPEG would blur the text. For photographic content,
 `format jpeg` with `quality 80` wins by a wide margin.
 
 A re-encode that comes out bigger than the file it replaces is discarded and the
-original is kept — with no quality dial to turn down on WebP, keeping the smaller
-file is the only honest answer.
+original is kept. WebP has no quality setting to turn down, so keeping the smaller
+file is the only option left.
 
 ## Commands
 
@@ -114,8 +114,8 @@ cached prefix shrinks to nothing.
 
 So the rule is positional. Walk from the newest message backwards, keep images
 while the running totals fit, and drop **every** image older than that boundary.
-Land under the low-water mark in one pass, not exactly on the high one — the
-headroom is what buys the next several turns without another trim.
+Land under the low-water mark in one pass rather than just under the high one; the
+extra headroom keeps the next several turns from trimming again.
 
 The same input always produces the same output, so trimming an already-trimmed
 transcript changes nothing.
