@@ -1,5 +1,7 @@
 # pi-image-guard
 
+English · [中文](README.zh-CN.md)
+
 A [Pi](https://pi.dev) extension that keeps images from eating the context window.
 
 Images break a long session in four separate ways, and each one needs a different
