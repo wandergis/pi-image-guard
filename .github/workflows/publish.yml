@@ -55,4 +55,8 @@ jobs:
         run: |
           # A token in the environment wins over OIDC, so make sure there is none.
           unset NODE_AUTH_TOKEN
-          npm publish --access public
+          # npm's OIDC exchange fails silently on every branch, at verbose level,
+          # so a plain `npm publish` reports only "ENEEDAUTH" no matter which
+          # link in the chain broke. Keep the log loud enough to name it.
+          echo "id-token request url: ${ACTIONS_ID_TOKEN_REQUEST_URL:+present}"
+          npm publish --access public --loglevel verbose
